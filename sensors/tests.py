@@ -1,12 +1,59 @@
+import json
+from datetime import timedelta
+
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
-from datetime import timedelta
-
 from .models import SensorData
+from .views import LATEST_SENSOR_DATA_CACHE_KEY
+
+
+class SensorDataSaveIntervalTests(TestCase):
+    def setUp(self):
+        cache.delete(LATEST_SENSOR_DATA_CACHE_KEY)
+
+    def post_reading(self, temperature=22.5, humidity=50.0):
+        return self.client.post(
+            "/api/sensor/",
+            data=json.dumps({"temperature": temperature, "humidity": humidity}),
+            content_type="application/json",
+        )
+
+    def test_saves_first_reading_immediately_and_skips_readings_within_five_minutes(self):
+        first_response = self.post_reading()
+        second_response = self.post_reading()
+
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(SensorData.objects.count(), 1)
+
+    def test_saves_a_new_reading_after_five_minutes(self):
+        self.post_reading()
+        SensorData.objects.update(
+            created_at=timezone.now() - timedelta(minutes=5, seconds=1)
+        )
+
+        response = self.post_reading()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(SensorData.objects.count(), 2)
+
+    def test_dashboard_shows_latest_reading_before_it_is_saved_to_database(self):
+        self.post_reading()
+        self.post_reading(temperature=24.7, humidity=55.0)
+
+        response = self.client.get("/dashboard/")
+
+        self.assertContains(response, "Температура: 24.7 °C")
+        self.assertContains(response, "Вологість: 55.0 %")
+        self.assertEqual(SensorData.objects.count(), 1)
 
 
 class DashboardFreshnessTests(TestCase):
+    def setUp(self):
+        cache.delete(LATEST_SENSOR_DATA_CACHE_KEY)
+
     def test_dashboard_reports_error_when_no_data_has_arrived(self):
         response = self.client.get("/dashboard/")
 
@@ -28,7 +75,7 @@ class DashboardFreshnessTests(TestCase):
     def test_dashboard_reports_error_when_data_is_stale(self):
         reading = SensorData.objects.create(temperature=22.5, humidity=50.0)
         SensorData.objects.filter(pk=reading.pk).update(
-            created_at=timezone.now() - timedelta(seconds=20)
+            created_at=timezone.now() - timedelta(minutes=5, seconds=1)
         )
 
         response = self.client.get("/dashboard/")

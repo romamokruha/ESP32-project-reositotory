@@ -2,6 +2,7 @@ import json
 import math
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -9,7 +10,8 @@ from django.views.decorators.csrf import csrf_exempt
 
 from .models import SensorData
 
-DATA_STALE_AFTER_SECONDS = 15
+DATA_SAVE_INTERVAL = timedelta(minutes=5)
+LATEST_SENSOR_DATA_CACHE_KEY = "sensors:latest_data"
 
 
 @csrf_exempt
@@ -44,24 +46,47 @@ def receive_data(request):
             status=400,
         )
 
-    SensorData.objects.create(
-        temperature=temperature,
-        humidity=humidity,
+    received_at = timezone.now()
+    cache.set(
+        LATEST_SENSOR_DATA_CACHE_KEY,
+        {
+            "temperature": temperature,
+            "humidity": humidity,
+            "created_at": received_at,
+        },
+        timeout=None,
     )
+
+    latest_data = SensorData.objects.order_by("-created_at").first()
+    if (
+        latest_data is None
+        or received_at - latest_data.created_at >= DATA_SAVE_INTERVAL
+    ):
+        SensorData.objects.create(
+            temperature=temperature,
+            humidity=humidity,
+        )
 
     return JsonResponse({"status": "success"})
 
 
 def dashboard(request):
     data = SensorData.objects.order_by("-created_at")[:20]
-    latest_data = SensorData.objects.order_by("-created_at").first()
+    latest_data = cache.get(LATEST_SENSOR_DATA_CACHE_KEY)
+    if latest_data is None:
+        latest_data = SensorData.objects.order_by("-created_at").first()
     data_age_seconds = None
     is_data_stale = False
 
     if latest_data is not None:
-        age = timezone.now() - latest_data.created_at
+        latest_created_at = (
+            latest_data["created_at"]
+            if isinstance(latest_data, dict)
+            else latest_data.created_at
+        )
+        age = timezone.now() - latest_created_at
         data_age_seconds = max(0, int(age.total_seconds()))
-        is_data_stale = age >= timedelta(seconds=DATA_STALE_AFTER_SECONDS)
+        is_data_stale = age >= DATA_SAVE_INTERVAL
 
     return render(
         request,
@@ -71,6 +96,6 @@ def dashboard(request):
             "latest_data": latest_data,
             "data_age_seconds": data_age_seconds,
             "is_data_stale": is_data_stale,
-            "stale_after_seconds": DATA_STALE_AFTER_SECONDS,
+            "stale_after_seconds": int(DATA_SAVE_INTERVAL.total_seconds()),
         },
     )

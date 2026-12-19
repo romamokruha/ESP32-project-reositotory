@@ -9,6 +9,11 @@
 <h1>Дані з ESP32</h1>
 
 {% if latest_data %}
+    <h2>Поточні показники</h2>
+    <p>
+        Температура: {{ latest_data.temperature }} °C
+        Вологість: {{ latest_data.humidity }} %
+    </p>
     <p>
         Останнє оновлення: {{ data_age_seconds }} с тому
         ({{ latest_data.created_at|date:"d.m.Y H:i:s" }})
@@ -24,7 +29,7 @@
     <p role="alert" style="color: red;">Помилка: ESP32 ще не надіслав жодних даних.</p>
 {% endif %}
 
-<h2>Останні вимірювання</h2>
+<h2>Історія вимірювань (запис у БД кожні 5 хвилин)</h2>
 {% for item in data %}
     <p>
         Температура: {{ item.temperature }} °C
