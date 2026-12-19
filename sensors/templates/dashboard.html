@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="refresh" content="5">
+    <title>Дані з ESP32</title>
+</head>
+<body>
+<h1>Дані з ESP32</h1>
+
+{% if latest_data %}
+    <p>
+        Останнє оновлення: {{ data_age_seconds }} с тому
+        ({{ latest_data.created_at|date:"d.m.Y H:i:s" }})
+    </p>
+    {% if is_data_stale %}
+        <p role="alert" style="color: red;">
+            Помилка: нові дані не надходили понад {{ stale_after_seconds }} секунд.
+        </p>
+    {% else %}
+        <p role="status" style="color: green;">Дані надходять.</p>
+    {% endif %}
+{% else %}
+    <p role="alert" style="color: red;">Помилка: ESP32 ще не надіслав жодних даних.</p>
+{% endif %}
+
+<h2>Останні вимірювання</h2>
+{% for item in data %}
+    <p>
+        Температура: {{ item.temperature }} °C
+        Вологість: {{ item.humidity }} %
+        Час: {{ item.created_at }}
+    </p>
+{% empty %}
+    <p>Вимірювань поки немає.</p>
+{% endfor %}
+</body>
+</html>
