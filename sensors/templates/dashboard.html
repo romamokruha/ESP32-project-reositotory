@@ -3,7 +3,6 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="5">
     <title>Моніторинг сенсорів</title>
     <style>
         :root {
@@ -133,6 +132,14 @@
             margin-bottom: 4px;
         }
 
+        .chart-heading {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
         .chart-note {
             margin-bottom: 12px;
             font-size: 0.8rem;
@@ -169,8 +176,82 @@
             overflow: visible;
         }
 
+        .chart-hover-line {
+            stroke: #59636d;
+            stroke-dasharray: 4 4;
+            pointer-events: none;
+        }
+
+        .chart-tooltip {
+            pointer-events: none;
+        }
+
+        .chart-tooltip text {
+            fill: #fff;
+            font-size: 12px;
+        }
+
         .history {
             padding: 20px 24px;
+        }
+
+        .section-heading {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .section-heading h2 {
+            margin-bottom: 0;
+        }
+
+        .fullscreen-button {
+            flex: 0 0 auto;
+            padding: 9px 13px;
+            border: 1px solid #dfe4e7;
+            border-radius: 8px;
+            background: #fff;
+            color: #303941;
+            font: inherit;
+            font-size: 0.85rem;
+            cursor: pointer;
+        }
+
+        .fullscreen-button:hover {
+            background: #f5f7f8;
+        }
+
+        .fullscreen-button:focus-visible {
+            outline: 3px solid #9bc7ee;
+            outline-offset: 2px;
+        }
+
+        .chart-card.is-expanded, .history.is-expanded {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: flex;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            flex-direction: column;
+            justify-content: center;
+            overflow: auto;
+            padding: clamp(20px, 4vw, 48px);
+            border: 0;
+            border-radius: 0;
+            background: #fff;
+            box-shadow: none;
+        }
+
+        .history.is-expanded {
+            justify-content: flex-start;
+        }
+
+        .chart-card.is-expanded .chart {
+            height: min(68vh, 720px);
         }
 
         table {
@@ -244,9 +325,9 @@
         </div>
         {% if latest_data %}
             {% if is_data_stale %}
-                <span class="status stale">Немає нових даних</span>
+                <span class="status stale">Помилка: нові дані не надходили понад {{ stale_after_seconds }} секунд</span>
             {% else %}
-                <span class="status">Дані надходять</span>
+                <span class="status">Дані надходять.</span>
             {% endif %}
         {% else %}
             <span class="status stale">Очікування даних</span>
@@ -257,11 +338,11 @@
         <section class="card current" aria-labelledby="current-title">
             <h2 id="current-title">Зараз</h2>
             <div class="metrics">
-                <div>
+                <div role="group" aria-label="Температура: {{ latest_data.temperature }} °C">
                     <span class="metric-label">Температура</span>
                     <span class="metric-value">{{ latest_data.temperature }}<small> °C</small></span>
                 </div>
-                <div>
+                <div role="group" aria-label="Вологість: {{ latest_data.humidity }} %">
                     <span class="metric-label">Вологість</span>
                     <span class="metric-value">{{ latest_data.humidity }}<small> %</small></span>
                 </div>
@@ -272,12 +353,21 @@
             </p>
         </section>
     {% else %}
-        <p class="card current alert" role="status">Очікування першого вимірювання від ESP32.</p>
+        <p class="card current alert" role="status">ESP32 ще не надіслав жодних даних.</p>
     {% endif %}
 
     <section class="charts" aria-label="Графіки температури та вологості">
-        <article class="card chart-card">
-            <h2>Остання година</h2>
+        <article id="chart-hour-panel" class="card chart-card">
+            <div class="chart-heading">
+                <h2>Остання година</h2>
+                <button class="fullscreen-button panel-expand-toggle" type="button"
+                        data-fullscreen-target="chart-hour-panel"
+                        data-enter-label="Розгорнути діаграму"
+                        data-exit-label="Згорнути діаграму"
+                        aria-controls="chart-hour-panel" aria-pressed="false">
+                    Розгорнути діаграму
+                </button>
+            </div>
             <p class="chart-note">Зміни температури й вологості</p>
             <div class="legend">
                 <span class="temperature">Температура, °C</span>
@@ -286,8 +376,17 @@
             <svg id="chart-hour" class="chart" viewBox="0 0 760 250" role="img"
                  aria-label="Графік температури та вологості за останню годину"></svg>
         </article>
-        <article class="card chart-card">
-            <h2>Останні 24 години</h2>
+        <article id="chart-day-panel" class="card chart-card">
+            <div class="chart-heading">
+                <h2>Останні 24 години</h2>
+                <button class="fullscreen-button panel-expand-toggle" type="button"
+                        data-fullscreen-target="chart-day-panel"
+                        data-enter-label="Розгорнути діаграму"
+                        data-exit-label="Згорнути діаграму"
+                        aria-controls="chart-day-panel" aria-pressed="false">
+                    Розгорнути діаграму
+                </button>
+            </div>
             <p class="chart-note">Зміни температури й вологості</p>
             <div class="legend">
                 <span class="temperature">Температура, °C</span>
@@ -298,8 +397,17 @@
         </article>
     </section>
 
-    <section class="card history" aria-labelledby="history-title">
-        <h2 id="history-title">Історія вимірювань · запис кожні 5 хвилин</h2>
+    <section id="history-panel" class="card history" aria-labelledby="history-title">
+        <div class="section-heading">
+            <h2 id="history-title">Історія вимірювань · запис кожні 5 хвилин</h2>
+            <button class="fullscreen-button panel-expand-toggle" type="button"
+                    data-fullscreen-target="history-panel"
+                    data-enter-label="Розгорнути історію"
+                    data-exit-label="Згорнути історію"
+                    aria-controls="history-panel" aria-pressed="false">
+                Розгорнути історію
+            </button>
+        </div>
         {% if data %}
             <table>
                 <thead>
@@ -363,6 +471,7 @@
             .join(" ");
 
         const parts = [];
+        parts.push(`<rect x="${margin.left}" y="${margin.top}" width="${plotWidth}" height="${plotHeight}" fill="transparent" pointer-events="all" />`);
         for (let tick = 0; tick <= 2; tick += 1) {
             const fraction = tick / 2;
             const lineY = margin.top + fraction * plotHeight;
@@ -384,11 +493,119 @@
 
         parts.push(`<path d="${pathFor("temperature", temperatureScale)}" fill="none" stroke="#e18142" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />`);
         parts.push(`<path d="${pathFor("humidity", humidityScale)}" fill="none" stroke="#4386c6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />`);
+        parts.push(`<line class="chart-hover-line" x1="0" y1="${margin.top}" x2="0" y2="${height - margin.bottom}" visibility="hidden" />`);
+        parts.push('<circle class="hover-temperature-point" r="5" fill="#e18142" stroke="#fff" stroke-width="2" visibility="hidden" />');
+        parts.push('<circle class="hover-humidity-point" r="5" fill="#4386c6" stroke="#fff" stroke-width="2" visibility="hidden" />');
+        parts.push('<g class="chart-tooltip" visibility="hidden"><rect width="208" height="70" rx="8" fill="#26313b" opacity="0.96" /><text class="tooltip-time" x="10" y="18"></text><text class="tooltip-temperature" x="10" y="39"></text><text class="tooltip-humidity" x="10" y="58"></text></g>');
         svg.innerHTML = parts.join("");
+
+        const hoverLine = svg.querySelector(".chart-hover-line");
+        const hoverTemperaturePoint = svg.querySelector(".hover-temperature-point");
+        const hoverHumidityPoint = svg.querySelector(".hover-humidity-point");
+        const tooltip = svg.querySelector(".chart-tooltip");
+        const tooltipTime = svg.querySelector(".tooltip-time");
+        const tooltipTemperature = svg.querySelector(".tooltip-temperature");
+        const tooltipHumidity = svg.querySelector(".tooltip-humidity");
+        const tooltipTimeFormat = new Intl.DateTimeFormat("uk-UA", {
+            day: "2-digit",
+            month: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+
+        function hideHoverDetails() {
+            hoverLine.setAttribute("visibility", "hidden");
+            hoverTemperaturePoint.setAttribute("visibility", "hidden");
+            hoverHumidityPoint.setAttribute("visibility", "hidden");
+            tooltip.setAttribute("visibility", "hidden");
+        }
+
+        svg.addEventListener("pointermove", (event) => {
+            const screenTransform = svg.getScreenCTM();
+            if (!screenTransform) {
+                return;
+            }
+
+            const pointer = svg.createSVGPoint();
+            pointer.x = event.clientX;
+            pointer.y = event.clientY;
+            const chartPointer = pointer.matrixTransform(screenTransform.inverse());
+            if (
+                chartPointer.x < margin.left
+                || chartPointer.x > width - margin.right
+                || chartPointer.y < margin.top
+                || chartPointer.y > height - margin.bottom
+            ) {
+                hideHoverDetails();
+                return;
+            }
+
+            let nearestPoint = points[0];
+            let nearestDistance = Math.abs(x(nearestPoint) - chartPointer.x);
+            for (const point of points.slice(1)) {
+                const distance = Math.abs(x(point) - chartPointer.x);
+                if (distance < nearestDistance) {
+                    nearestPoint = point;
+                    nearestDistance = distance;
+                }
+            }
+
+            const pointX = x(nearestPoint);
+            const temperatureY = y(Number(nearestPoint.temperature), temperatureScale);
+            const humidityY = y(Number(nearestPoint.humidity), humidityScale);
+            hoverLine.setAttribute("x1", pointX);
+            hoverLine.setAttribute("x2", pointX);
+            hoverLine.setAttribute("visibility", "visible");
+            hoverTemperaturePoint.setAttribute("cx", pointX);
+            hoverTemperaturePoint.setAttribute("cy", temperatureY);
+            hoverTemperaturePoint.setAttribute("visibility", "visible");
+            hoverHumidityPoint.setAttribute("cx", pointX);
+            hoverHumidityPoint.setAttribute("cy", humidityY);
+            hoverHumidityPoint.setAttribute("visibility", "visible");
+
+            const tooltipWidth = 208;
+            const tooltipGap = 14;
+            const tooltipX = chartPointer.x + tooltipGap + tooltipWidth > width - margin.right
+                ? Math.max(margin.left + 8, chartPointer.x - tooltipWidth - tooltipGap)
+                : chartPointer.x + tooltipGap;
+            const tooltipY = Math.min(
+                height - margin.bottom - 74,
+                Math.max(margin.top + 4, chartPointer.y - 82),
+            );
+            tooltip.setAttribute("transform", `translate(${tooltipX} ${tooltipY})`);
+            tooltipTime.textContent = tooltipTimeFormat.format(new Date(nearestPoint.created_at));
+            tooltipTemperature.textContent = `Температура: ${Number(nearestPoint.temperature).toFixed(1)} °C`;
+            tooltipHumidity.textContent = `Вологість: ${Number(nearestPoint.humidity).toFixed(1)} %`;
+            tooltip.setAttribute("visibility", "visible");
+        });
+
+        svg.addEventListener("pointerleave", hideHoverDetails);
     }
 
     renderChart("chart-hour", chartData["1h"], 1);
     renderChart("chart-day", chartData["24h"], 24);
+
+    const panelExpandButtons = document.querySelectorAll(".panel-expand-toggle");
+    let refreshTimer;
+
+    function scheduleRefresh() {
+        window.clearTimeout(refreshTimer);
+        if (!document.querySelector(".is-expanded")) {
+            refreshTimer = window.setTimeout(() => window.location.reload(), 5000);
+        }
+    }
+
+    for (const button of panelExpandButtons) {
+        const panel = document.getElementById(button.dataset.fullscreenTarget);
+        button.addEventListener("click", () => {
+            const isExpanded = panel.classList.toggle("is-expanded");
+            button.textContent = isExpanded ? button.dataset.exitLabel : button.dataset.enterLabel;
+            button.setAttribute("aria-pressed", String(isExpanded));
+            scheduleRefresh();
+        });
+    }
+
+    scheduleRefresh();
 </script>
 </body>
 </html>
