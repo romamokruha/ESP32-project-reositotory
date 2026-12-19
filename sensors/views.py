@@ -75,6 +75,42 @@ def dashboard(request):
     latest_data = cache.get(LATEST_SENSOR_DATA_CACHE_KEY)
     if latest_data is None:
         latest_data = SensorData.objects.order_by("-created_at").first()
+
+    now = timezone.now()
+    one_hour_ago = now - timedelta(hours=1)
+    one_day_ago = now - timedelta(hours=24)
+    chart_data = {"1h": [], "24h": []}
+    readings = SensorData.objects.filter(
+        created_at__gte=one_day_ago,
+    ).order_by("created_at")
+    for reading in readings:
+        point = {
+            "created_at": reading.created_at,
+            "temperature": reading.temperature,
+            "humidity": reading.humidity,
+        }
+        chart_data["24h"].append(point)
+        if reading.created_at >= one_hour_ago:
+            chart_data["1h"].append(point)
+
+    if isinstance(latest_data, dict):
+        live_point = {
+            "created_at": latest_data["created_at"],
+            "temperature": latest_data["temperature"],
+            "humidity": latest_data["humidity"],
+        }
+        latest_saved_at = readings.last()
+        if (
+            live_point["created_at"] >= one_day_ago
+            and (
+                latest_saved_at is None
+                or live_point["created_at"] > latest_saved_at.created_at
+            )
+        ):
+            chart_data["24h"].append(live_point)
+            if live_point["created_at"] >= one_hour_ago:
+                chart_data["1h"].append(live_point)
+
     data_age_seconds = None
     is_data_stale = False
 
@@ -97,5 +133,6 @@ def dashboard(request):
             "data_age_seconds": data_age_seconds,
             "is_data_stale": is_data_stale,
             "stale_after_seconds": int(DATA_SAVE_INTERVAL.total_seconds()),
+            "chart_data": chart_data,
         },
     )

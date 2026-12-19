@@ -82,3 +82,34 @@ class DashboardFreshnessTests(TestCase):
 
         self.assertContains(response, "Помилка: нові дані не надходили")
         self.assertTrue(response.context["is_data_stale"])
+
+
+class DashboardChartDataTests(TestCase):
+    def setUp(self):
+        cache.delete(LATEST_SENSOR_DATA_CACHE_KEY)
+
+    def test_chart_data_contains_only_readings_within_each_time_range(self):
+        now = timezone.now()
+        readings = [
+            (22.0, now - timedelta(minutes=30)),
+            (23.0, now - timedelta(hours=2)),
+            (24.0, now - timedelta(hours=25)),
+        ]
+        for temperature, created_at in readings:
+            reading = SensorData.objects.create(
+                temperature=temperature,
+                humidity=50.0,
+            )
+            SensorData.objects.filter(pk=reading.pk).update(created_at=created_at)
+
+        response = self.client.get("/dashboard/")
+
+        chart_data = response.context["chart_data"]
+        self.assertEqual(
+            [point["temperature"] for point in chart_data["1h"]],
+            [22.0],
+        )
+        self.assertEqual(
+            [point["temperature"] for point in chart_data["24h"]],
+            [23.0, 22.0],
+        )
