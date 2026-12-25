@@ -2,9 +2,11 @@ import json
 from datetime import datetime, timedelta
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import Client, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
+from .maintenance import cleanup_sensor_data
 from .models import SensorData
 from .views import LATEST_SENSOR_DATA_CACHE_KEY
 
@@ -152,3 +154,120 @@ class DashboardChartDataTests(TestCase):
         self.assertEqual(len(chart_data["30d"]), 2)
         self.assertEqual(chart_data["24h"][0]["temperature"], 22.0)
         self.assertEqual(response.context["chart_averages"]["month"]["temperature"], 28.5)
+
+
+class SensorDataCleanupTests(TestCase):
+    def test_dashboard_offers_a_protected_force_cleanup_form(self):
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertContains(response, "Очистити старі дані")
+        self.assertContains(response, 'action="/cleanup/"')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+
+    def test_force_cleanup_requires_post_and_csrf(self):
+        self.assertEqual(
+            self.client.get(reverse("force_cleanup")).status_code,
+            405,
+        )
+
+        expired_reading = SensorData.objects.create(
+            temperature=18.0,
+            humidity=30.0,
+        )
+        SensorData.objects.filter(pk=expired_reading.pk).update(
+            created_at=timezone.now() - timedelta(days=31)
+        )
+        csrf_client = Client(enforce_csrf_checks=True)
+        self.assertEqual(
+            csrf_client.post(reverse("force_cleanup")).status_code,
+            403,
+        )
+
+        dashboard_response = csrf_client.get(reverse("dashboard"))
+        csrf_token = dashboard_response.cookies["csrftoken"].value
+        response = csrf_client.post(
+            reverse("force_cleanup"),
+            HTTP_X_CSRFTOKEN=csrf_token,
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Примусове очищення виконано.")
+        self.assertContains(response, "видалено старих записів: 1")
+        self.assertFalse(SensorData.objects.filter(pk=expired_reading.pk).exists())
+
+    def test_cleanup_compacts_old_readings_and_deletes_data_older_than_30_days(self):
+        now = timezone.now()
+        old_bucket = (
+            int(now.timestamp() // (12 * 60 * 60)) - 4
+        ) * (12 * 60 * 60)
+        old_times = [
+            datetime.fromtimestamp(old_bucket + 60 * 60, tz=now.tzinfo),
+            datetime.fromtimestamp(old_bucket + 5 * 60 * 60, tz=now.tzinfo),
+        ]
+        old_readings = [
+            SensorData.objects.create(
+                temperature=20.0,
+                humidity=40.0,
+                sample_count=3,
+            ),
+            SensorData.objects.create(
+                temperature=26.0,
+                humidity=60.0,
+            ),
+        ]
+        SensorData.objects.filter(pk=old_readings[0].pk).update(
+            created_at=old_times[0]
+        )
+        SensorData.objects.filter(pk=old_readings[1].pk).update(
+            created_at=old_times[1]
+        )
+        recent_reading = SensorData.objects.create(
+            temperature=22.0,
+            humidity=50.0,
+        )
+        SensorData.objects.filter(pk=recent_reading.pk).update(
+            created_at=now - timedelta(hours=1)
+        )
+        expired_reading = SensorData.objects.create(
+            temperature=18.0,
+            humidity=30.0,
+        )
+        SensorData.objects.filter(pk=expired_reading.pk).update(
+            created_at=now - timedelta(days=30, seconds=1)
+        )
+
+        result = cleanup_sensor_data(now=now)
+
+        compacted_reading = SensorData.objects.get(pk=old_readings[0].pk)
+        self.assertEqual(result, {"expired": 1, "compacted": 1, "buckets": 1})
+        self.assertEqual(compacted_reading.sample_count, 4)
+        self.assertEqual(compacted_reading.temperature, 21.5)
+        self.assertEqual(compacted_reading.humidity, 45.0)
+        self.assertEqual(
+            compacted_reading.created_at,
+            datetime.fromtimestamp(
+                (old_times[0].timestamp() * 3 + old_times[1].timestamp()) / 4,
+                tz=now.tzinfo,
+            ),
+        )
+        self.assertEqual(SensorData.objects.get(pk=recent_reading.pk).sample_count, 1)
+        self.assertFalse(SensorData.objects.filter(pk=expired_reading.pk).exists())
+
+        cleanup_sensor_data(now=now + timedelta(hours=1))
+
+        compacted_reading.refresh_from_db()
+        self.assertEqual(compacted_reading.sample_count, 4)
+        self.assertEqual(compacted_reading.temperature, 21.5)
+        self.assertEqual(SensorData.objects.count(), 2)
+
+        response = self.client.get("/dashboard/")
+
+        self.assertEqual(
+            response.context["chart_data"]["30d"][0]["temperature"],
+            21.5,
+        )
+        self.assertEqual(
+            response.context["chart_averages"]["month"]["temperature"],
+            21.6,
+        )

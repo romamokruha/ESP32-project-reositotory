@@ -2,12 +2,15 @@ import json
 import math
 from datetime import datetime, timedelta
 
+from django.contrib import messages
 from django.core.cache import cache
 from django.http import JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 
+from .maintenance import cleanup_sensor_data
 from .models import SensorData
 
 DATA_SAVE_INTERVAL = timedelta(minutes=5)
@@ -70,14 +73,30 @@ def receive_data(request):
     return JsonResponse({"status": "success"})
 
 
+@require_POST
+def force_cleanup(request):
+    result = cleanup_sensor_data()
+    messages.success(
+        request,
+        "Примусове очищення виконано. "
+        f"Згорнуто зайвих записів: {result['compacted']}; "
+        f"видалено старих записів: {result['expired']}.",
+    )
+    return redirect("dashboard")
+
+
 def average_readings(points):
     if not points:
         return None
 
-    reading_count = len(points)
+    sample_count = sum(point["sample_count"] for point in points)
     return {
-        "temperature": sum(point["temperature"] for point in points) / reading_count,
-        "humidity": sum(point["humidity"] for point in points) / reading_count,
+        "temperature": sum(
+            point["temperature"] * point["sample_count"] for point in points
+        ) / sample_count,
+        "humidity": sum(
+            point["humidity"] * point["sample_count"] for point in points
+        ) / sample_count,
     }
 
 
@@ -91,10 +110,11 @@ def bucket_readings(points, interval):
     aggregated_points = []
     for bucket in sorted(buckets):
         readings = buckets[bucket]
-        reading_count = len(readings)
+        sample_count = sum(point["sample_count"] for point in readings)
         timestamp = sum(
-            point["created_at"].timestamp() for point in readings
-        ) / reading_count
+            point["created_at"].timestamp() * point["sample_count"]
+            for point in readings
+        ) / sample_count
         aggregated_points.append(
             {
                 "created_at": datetime.fromtimestamp(
@@ -102,11 +122,13 @@ def bucket_readings(points, interval):
                     tz=readings[0]["created_at"].tzinfo,
                 ),
                 "temperature": sum(
-                    point["temperature"] for point in readings
-                ) / reading_count,
+                    point["temperature"] * point["sample_count"]
+                    for point in readings
+                ) / sample_count,
                 "humidity": sum(
-                    point["humidity"] for point in readings
-                ) / reading_count,
+                    point["humidity"] * point["sample_count"]
+                    for point in readings
+                ) / sample_count,
             }
         )
 
@@ -140,6 +162,7 @@ def dashboard(request):
             "created_at": reading.created_at,
             "temperature": reading.temperature,
             "humidity": reading.humidity,
+            "sample_count": reading.sample_count,
         }
         for reading in readings
     ]
@@ -149,6 +172,7 @@ def dashboard(request):
             "created_at": latest_data["created_at"],
             "temperature": latest_data["temperature"],
             "humidity": latest_data["humidity"],
+            "sample_count": 1,
         }
         latest_saved_at = readings[-1] if readings else None
         if (

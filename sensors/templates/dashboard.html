@@ -226,6 +226,19 @@
             margin-bottom: 0;
         }
 
+        .cleanup-form {
+            margin: 0;
+        }
+
+        .messages {
+            margin: 0 0 20px;
+            padding: 12px 16px;
+            border-radius: 8px;
+            background: #e8f5ed;
+            color: #247342;
+            list-style: none;
+        }
+
         .fullscreen-button {
             flex: 0 0 auto;
             padding: 9px 13px;
@@ -353,6 +366,14 @@
         {% endif %}
     </header>
 
+    {% if messages %}
+        <ul class="messages" role="status" aria-live="polite">
+            {% for message in messages %}
+                <li>{{ message }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+
     {% if latest_data %}
         <section class="card current" aria-labelledby="current-title">
             <h2 id="current-title">Зараз</h2>
@@ -416,13 +437,21 @@
     <section id="history-panel" class="card history" aria-labelledby="history-title">
         <div class="section-heading">
             <h2 id="history-title">Історія вимірювань · запис кожні 5 хвилин</h2>
-            <button class="fullscreen-button panel-expand-toggle" type="button"
-                    data-fullscreen-target="history-panel"
-                    data-enter-label="Розгорнути історію"
-                    data-exit-label="Згорнути історію"
-                    aria-controls="history-panel" aria-pressed="false">
-                Розгорнути історію
-            </button>
+            <div class="section-heading">
+                <form id="cleanup-form" class="cleanup-form" method="post"
+                      action="{% url 'force_cleanup' %}"
+                      data-confirm-message="Примусово очистити старі дані?">
+                    {% csrf_token %}
+                    <button class="fullscreen-button" type="submit">Очистити старі дані</button>
+                </form>
+                <button class="fullscreen-button panel-expand-toggle" type="button"
+                        data-fullscreen-target="history-panel"
+                        data-enter-label="Розгорнути історію"
+                        data-exit-label="Згорнути історію"
+                        aria-controls="history-panel" aria-pressed="false">
+                    Розгорнути історію
+                </button>
+            </div>
         </div>
         {% if data %}
             <table>
@@ -632,6 +661,12 @@
         updateChart();
     });
     updateChart();
+
+    document.getElementById("cleanup-form").addEventListener("submit", (event) => {
+        if (!window.confirm(event.currentTarget.dataset.confirmMessage)) {
+            event.preventDefault();
+        }
+    });
 
     const panelExpandButtons = document.querySelectorAll(".panel-expand-toggle");
     let refreshTimer;
