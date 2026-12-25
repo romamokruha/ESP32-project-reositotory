@@ -118,7 +118,7 @@
 
         .charts {
             display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-columns: minmax(0, 1fr);
             gap: 16px;
             margin-bottom: 24px;
         }
@@ -140,9 +140,28 @@
             gap: 12px;
         }
 
+        .chart-period {
+            padding: 8px 10px;
+            border: 1px solid #dfe4e7;
+            border-radius: 8px;
+            background: #fff;
+            color: #20252b;
+            font: inherit;
+        }
+
         .chart-note {
             margin-bottom: 12px;
             font-size: 0.8rem;
+        }
+
+        .chart-average {
+            margin: 0 0 12px;
+            color: #58616a;
+            font-size: 0.85rem;
+        }
+
+        .chart-average strong {
+            color: #20252b;
         }
 
         .legend {
@@ -356,44 +375,41 @@
         <p class="card current alert" role="status">ESP32 ще не надіслав жодних даних.</p>
     {% endif %}
 
-    <section class="charts" aria-label="Графіки температури та вологості">
-        <article id="chart-hour-panel" class="card chart-card">
+    <section class="charts" aria-label="Графік температури та вологості">
+        <article id="chart-panel" class="card chart-card">
             <div class="chart-heading">
-                <h2>Остання година</h2>
+                <h2>Температура та вологість</h2>
+                <label>
+                    Період:
+                    <select id="chart-period" class="chart-period" aria-label="Період графіка">
+                        <option value="1h">Година · крок 5 хв</option>
+                        <option value="24h">24 години · крок 30 хв</option>
+                        <option value="30d">Місяць · крок 12 год</option>
+                    </select>
+                </label>
                 <button class="fullscreen-button panel-expand-toggle" type="button"
-                        data-fullscreen-target="chart-hour-panel"
+                        data-fullscreen-target="chart-panel"
                         data-enter-label="Розгорнути діаграму"
                         data-exit-label="Згорнути діаграму"
-                        aria-controls="chart-hour-panel" aria-pressed="false">
+                        aria-controls="chart-panel" aria-pressed="false">
                     Розгорнути діаграму
                 </button>
             </div>
             <p class="chart-note">Зміни температури й вологості</p>
+            {% if chart_averages.hour %}
+                <p id="chart-average" class="chart-average">
+                    Середнє: температура <strong>{{ chart_averages.hour.temperature|floatformat:1 }} °C</strong>
+                    · вологість <strong>{{ chart_averages.hour.humidity|floatformat:1 }} %</strong>
+                </p>
+            {% else %}
+                <p id="chart-average" class="chart-average">Немає даних за цей період.</p>
+            {% endif %}
             <div class="legend">
                 <span class="temperature">Температура, °C</span>
                 <span class="humidity">Вологість, %</span>
             </div>
-            <svg id="chart-hour" class="chart" viewBox="0 0 760 250" role="img"
+            <svg id="chart" class="chart" viewBox="0 0 760 250" role="img"
                  aria-label="Графік температури та вологості за останню годину"></svg>
-        </article>
-        <article id="chart-day-panel" class="card chart-card">
-            <div class="chart-heading">
-                <h2>Останні 24 години</h2>
-                <button class="fullscreen-button panel-expand-toggle" type="button"
-                        data-fullscreen-target="chart-day-panel"
-                        data-enter-label="Розгорнути діаграму"
-                        data-exit-label="Згорнути діаграму"
-                        aria-controls="chart-day-panel" aria-pressed="false">
-                    Розгорнути діаграму
-                </button>
-            </div>
-            <p class="chart-note">Зміни температури й вологості</p>
-            <div class="legend">
-                <span class="temperature">Температура, °C</span>
-                <span class="humidity">Вологість, %</span>
-            </div>
-            <svg id="chart-day" class="chart" viewBox="0 0 760 250" role="img"
-                 aria-label="Графік температури та вологості за останні 24 години"></svg>
         </article>
     </section>
 
@@ -434,12 +450,16 @@
 </main>
 
 {{ chart_data|json_script:"chart-data" }}
+{{ chart_averages|json_script:"chart-averages" }}
 <script>
     const chartData = JSON.parse(document.getElementById("chart-data").textContent);
+    const chartAverages = JSON.parse(document.getElementById("chart-averages").textContent);
     const svgNamespace = "http://www.w3.org/2000/svg";
 
     function renderChart(elementId, points, hours) {
         const svg = document.getElementById(elementId);
+        svg.onpointermove = null;
+        svg.onpointerleave = null;
         const width = 760;
         const height = 250;
         const margin = { top: 16, right: 58, bottom: 34, left: 58 };
@@ -482,9 +502,9 @@
             parts.push(`<text x="${width - margin.right + 10}" y="${lineY + 4}" fill="#727b84" font-size="11">${humidityValue.toFixed(0)}%</text>`);
         }
 
-        const timeFormat = new Intl.DateTimeFormat("uk-UA", hours === 24
-            ? { day: "2-digit", month: "2-digit", hour: "2-digit" }
-            : { hour: "2-digit", minute: "2-digit" });
+        const timeFormat = new Intl.DateTimeFormat("uk-UA", hours === 1
+            ? { hour: "2-digit", minute: "2-digit" }
+            : { day: "2-digit", month: "2-digit", hour: "2-digit" });
         for (let tick = 0; tick <= 4; tick += 1) {
             const time = start + (end - start) * tick / 4;
             const tickX = margin.left + plotWidth * tick / 4;
@@ -520,7 +540,7 @@
             tooltip.setAttribute("visibility", "hidden");
         }
 
-        svg.addEventListener("pointermove", (event) => {
+        svg.onpointermove = (event) => {
             const screenTransform = svg.getScreenCTM();
             if (!screenTransform) {
                 return;
@@ -577,13 +597,41 @@
             tooltipTemperature.textContent = `Температура: ${Number(nearestPoint.temperature).toFixed(1)} °C`;
             tooltipHumidity.textContent = `Вологість: ${Number(nearestPoint.humidity).toFixed(1)} %`;
             tooltip.setAttribute("visibility", "visible");
-        });
+        };
 
-        svg.addEventListener("pointerleave", hideHoverDetails);
+        svg.onpointerleave = hideHoverDetails;
     }
 
-    renderChart("chart-hour", chartData["1h"], 1);
-    renderChart("chart-day", chartData["24h"], 24);
+    const chartPeriod = document.getElementById("chart-period");
+    const chartAverage = document.getElementById("chart-average");
+    const chartConfigurations = {
+        "1h": { hours: 1, average: "hour", label: "останню годину" },
+        "24h": { hours: 24, average: "day", label: "останні 24 години" },
+        "30d": { hours: 24 * 30, average: "month", label: "останній місяць" },
+    };
+    const savedPeriod = sessionStorage.getItem("sensor-chart-period");
+    if (savedPeriod && chartConfigurations[savedPeriod]) {
+        chartPeriod.value = savedPeriod;
+    }
+
+    function updateChart() {
+        const period = chartConfigurations[chartPeriod.value];
+        const average = chartAverages[period.average];
+        chartAverage.textContent = average
+            ? `Середнє: температура ${Number(average.temperature).toFixed(1)} °C · вологість ${Number(average.humidity).toFixed(1)} %`
+            : "Немає даних за цей період.";
+        renderChart("chart", chartData[chartPeriod.value], period.hours);
+        document.getElementById("chart").setAttribute(
+            "aria-label",
+            `Графік температури та вологості за ${period.label}`,
+        );
+    }
+
+    chartPeriod.addEventListener("change", () => {
+        sessionStorage.setItem("sensor-chart-period", chartPeriod.value);
+        updateChart();
+    });
+    updateChart();
 
     const panelExpandButtons = document.querySelectorAll(".panel-expand-toggle");
     let refreshTimer;

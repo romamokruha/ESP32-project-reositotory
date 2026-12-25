@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.core.cache import cache
 from django.test import TestCase
@@ -113,3 +113,42 @@ class DashboardChartDataTests(TestCase):
             [point["temperature"] for point in chart_data["24h"]],
             [23.0, 22.0],
         )
+        self.assertEqual(
+            response.context["chart_averages"]["hour"],
+            {"temperature": 22.0, "humidity": 50.0},
+        )
+        self.assertEqual(
+            response.context["chart_averages"]["day"],
+            {"temperature": 22.5, "humidity": 50.0},
+        )
+
+    def test_chart_periods_use_their_configured_sampling_intervals(self):
+        now = timezone.now()
+        previous_bucket = datetime.fromtimestamp(
+            (int(now.timestamp() // (30 * 60)) - 4) * (30 * 60),
+            tz=now.tzinfo,
+        )
+        readings = [
+            (20.0, previous_bucket + timedelta(minutes=1)),
+            (24.0, previous_bucket + timedelta(minutes=10)),
+            (30.0, now - timedelta(minutes=10)),
+            (40.0, now - timedelta(days=28)),
+            (50.0, now - timedelta(days=31)),
+        ]
+        for temperature, created_at in readings:
+            reading = SensorData.objects.create(
+                temperature=temperature,
+                humidity=50.0,
+            )
+            SensorData.objects.filter(pk=reading.pk).update(created_at=created_at)
+
+        response = self.client.get("/dashboard/")
+
+        chart_data = response.context["chart_data"]
+        self.assertContains(response, 'id="chart-period"')
+        self.assertEqual(response.content.count(b'<svg id="chart"'), 1)
+        self.assertEqual(len(chart_data["1h"]), 1)
+        self.assertEqual(len(chart_data["24h"]), 2)
+        self.assertEqual(len(chart_data["30d"]), 2)
+        self.assertEqual(chart_data["24h"][0]["temperature"], 22.0)
+        self.assertEqual(response.context["chart_averages"]["month"]["temperature"], 28.5)
